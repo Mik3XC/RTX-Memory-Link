@@ -1,0 +1,29 @@
+# Runtime & Python
+.venv/
+venv/
+__pycache__/
+*.py[cod]
+.DS_Store
+
+# Local upstream clone (fetch from its own original repository)
+Redtail/
+
+# Local datasets, model KV, manifests, calibration, and sensitive results
+rtx-v1/
+rtx-v2/
+rtx-v3/
+rtx-v4/
+rtx-v5/
+rtx-v6/
+rtx-v*/
+memorylink-demo/
+memorylink-ollama-v2/
+*.npz
+*.npy
+*.xbl1
+*.safetensors
+*.bin
+*.pt
+*.pth
+.env
+.env.*
