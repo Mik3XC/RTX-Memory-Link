@@ -4,6 +4,8 @@
 
 RTX MemoryLink explores content-addressed transfer of language-model KV cache files. Version 9 freezes a lossless, manifest-first storage and transport experiment: a compiled GF(256) content-defined chunker finds reusable byte ranges, SHA-256 and byte comparison decide reuse, and the original Redtail XMT4 carries missing chunks in an XBL1 BLOB. It does not validate that a cache translated between different models preserves meaning.
 
+**Live handoff lab:** [`tools/live_memory_handoff.py`](tools/live_memory_handoff.py) provides direct restored-KV reuse for the same checkpoint and a verified-token replay fallback for different checkpoints. The latter recomputes target-native KV and can preserve context without claiming that cross-model KV mapping works. See the [run guide](docs/LIVE-HANDOFF.md) and [smoke results](docs/LIVE-HANDOFF-RESULTS.md). This lab lives on `mapper-research`; it does not alter the v9 transport freeze.
+
 ## Components
 
 - **RTX MemoryLink:** chunk manifests, parameter-aware cache, exact content-addressed store, transfer orchestration and verification.

@@ -10,6 +10,7 @@ from __future__ import annotations
 import argparse
 import json
 import resource
+import shutil
 import statistics
 import subprocess
 import sys
@@ -140,6 +141,11 @@ def run_worker(args) -> int:
                   "objects": len(names), "source_sha256":
                   {r["name"]: r["sha256"] for r in manifest["source_files"]},
                   "byte_exact": True, "xmt4_receipt_native": metrics["xmt4_native"]}
+        if args.retain_restored is not None:
+            destination = args.retain_restored.resolve()
+            if destination.exists() or destination == restored or work in destination.parents:
+                raise ValueError("retained restore destination must be new and outside worker scratch")
+            shutil.copytree(restored, destination)
     print(json.dumps(record))
     return 0
 
@@ -156,6 +162,7 @@ def main() -> int:
     parser.add_argument("--max-mib", type=int, default=64)
     parser.add_argument("--worker", action="store_true", help=argparse.SUPPRESS)
     parser.add_argument("--arm", choices=("baseline", "bounded"), help=argparse.SUPPRESS)
+    parser.add_argument("--retain-restored", type=Path, help=argparse.SUPPRESS)
     args = parser.parse_args()
     args.source = args.source.resolve()
     args.trial = args.trial.resolve()
