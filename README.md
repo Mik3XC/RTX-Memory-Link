@@ -107,4 +107,6 @@ The v9 benchmark has `fixed` and `gear-c` comparators. `gear-c` is FastCDC-style
 
 [RESULTS.md](RESULTS.md) separates transport/storage correctness from model quality. The three-round v9 Mac matrix passed **54/54 byte-exact checks** over six workloads and three modes. Its full protected mode had a 919.2 ms median cold transfer and a 78.9 ms median identical repeat; the repeat skipped XMT4 after a local cache hit. These are measured local results, not remote-network guarantees. Sanitized trial JSON is in [docs/evidence](docs/evidence); source and evidence hashes are in [docs/BENCHMARKS.md](docs/BENCHMARKS.md).
 
+A subsequent one-document live Qwen-to-Qwen audit again passed XMT4 BLOB restoration, two-shard recovery and target-cache injection, but the translated cache failed a factual-recall probe that the native target passed. The fact was inside the captured 124-token prefix. [The mapper baseline](docs/MAPPER-BASELINE.md) records the negative quality result and the next acceptance gate. The mapper remains research-only.
+
 Read [architecture](docs/ARCHITECTURE.md), [benchmark methodology](docs/BENCHMARKS.md), [limitations](docs/LIMITATIONS.md), and the [changelog](CHANGELOG.md) before extending the experiment. The v6 program in `rtx_memorylink_v6.py` remains historical research code; it is not part of the v9 transport freeze.

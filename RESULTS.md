@@ -49,6 +49,17 @@ Source: `docs/evidence/v9-full-comparison-metrics.sanitized.json`. Three rounds 
 
 The full-mode cold compiled scan median was **39.1 ms** and XMT4 send-process median **518.5 ms**. Identical repeat was a **local cache hit that skipped XMT4**; it was not a remote zero-byte network transfer. Full mode used XBL1 + HUNTSPF3 + RS4+2 with data shards 2 and 3 omitted. All 54/54 checks across full, plain and RS42 modes passed. The v9 source includes SHA-256 plus exact byte comparisons and no canonizer or lossy conversion. See [benchmark methodology](docs/BENCHMARKS.md) for timing boundaries, provenance and sanitized trial JSON.
 
+### Later live injection: independent rail document, one trial
+
+A later v6 audit run used a different authored document from the earlier one-document audit. The source model captured 124 prompt tokens plus four newly generated tokens; XMT4 transported 13,866,198 source KV bytes in an XBL1 BLOB with HUNTSPF3 and RS4+2, and recovered deliberately omitted shards 2 and 3. The target model generated from the translated cache. All 56 checked CPU-to-GPU cache fields matched byte-for-byte. The recall fact was verified inside the captured prefix, so truncation does not explain this trial's recall failure.
+
+| Measure | Translated | Scrambled | Wrong-document |
+|---|---:|---:|---:|
+| Mean KL vs native, eight positions | 3.1890 | 3.1911 | 6.3024 |
+| Native top-1 matches | 3/8 | 3/8 | 2/8 |
+
+The native target recalled the one tested fact; the translated target did not (**0/1**). Three warm one-token repeats had medians of 311.4 ms for full prefill, 85.3 ms for native cached reuse, and 87.3 ms for translated cached reuse. Warm timings exclude capture, model loading, transfer, translation and initial cache creation. The mapper remains unaccepted; this is not evidence of reliable semantic memory or end-to-end acceleration. See [mapper baseline](docs/MAPPER-BASELINE.md).
+
 ## v1 — manifest-first synthetic zero-transfer demonstration
 
 - Simulated **20,000 tokens**, divided into **79 blocks** (up to 256 tokens/block).
