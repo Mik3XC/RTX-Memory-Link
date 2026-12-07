@@ -12,6 +12,7 @@ import argparse
 import gc
 import hashlib
 import json
+import statistics
 import subprocess
 import sys
 import time
@@ -28,6 +29,20 @@ from receiver_memory_ab import stream_equal
 
 def sha(data: bytes) -> str:
     return hashlib.sha256(data).hexdigest()
+
+
+def timed_generation(fn, torch, device: str):
+    if device == "mps":
+        torch.mps.synchronize()
+    elif device == "cuda":
+        torch.cuda.synchronize()
+    started = time.perf_counter()
+    answer = fn()
+    if device == "mps":
+        torch.mps.synchronize()
+    elif device == "cuda":
+        torch.cuda.synchronize()
+    return answer, round((time.perf_counter() - started) * 1000, 3)
 
 
 def fact_spans(prompt: str, expected: str, offsets, limit: int):
@@ -93,6 +108,8 @@ def main() -> int:
                         help="capture cap; defaults to 128 for scored labs, 256 for ordinary questions")
     parser.add_argument("--recall-tokens", type=int,
                         help="generation cap; defaults to 32 for fixture labs, 64 for ordinary questions")
+    parser.add_argument("--latency-repeats", type=int, default=1,
+                        help="paired native/delivered generation repeats; default 1")
     args = parser.parse_args()
     args.prompt = args.prompt.resolve()
     if args.tasks is not None:
@@ -107,8 +124,9 @@ def main() -> int:
         args.prefix_tokens = 128 if args.tasks is not None else 256
     if args.recall_tokens is None:
         args.recall_tokens = 32 if args.tasks is not None else 64
-    if not 16 <= args.prefix_tokens <= 256 or not 1 <= args.recall_tokens <= 64:
-        parser.error("use a 16..256 token prefix cap and 1..64 generated tokens")
+    if (not 16 <= args.prefix_tokens <= 256 or not 1 <= args.recall_tokens <= 64
+            or not 1 <= args.latency_repeats <= 10):
+        parser.error("use a 16..256 token prefix cap, 1..64 generated tokens, and 1..10 repeats")
     if bool(args.tasks) == bool(args.question):
         parser.error("provide either --tasks for a scored lab or --question for an ordinary handoff")
     if args.tasks is not None:
@@ -175,6 +193,7 @@ def main() -> int:
     stage_ms["source_capture_and_unload"] = round((time.perf_counter() - started) * 1000, 3)
     if not fields or any(a.dtype != np.float16 or a.shape[2] != n_prefix for a in fields.values()):
         raise RuntimeError("source KV capture has unexpected dtype or shape")
+    started = time.perf_counter()
     blob = source / "blobs" / "source-kv.npz"
     np.savez(blob, **fields)
     manifest = {"format": "rtx-live-verified-handoff-v1", "source_model": args.source_model,
@@ -187,6 +206,7 @@ def main() -> int:
     (source / "manifest.json").write_text(json.dumps(manifest, sort_keys=True) + "\n")
     del fields
     gc.collect()
+    stage_ms["source_serialize"] = round((time.perf_counter() - started) * 1000, 3)
 
     started = time.perf_counter()
     transport = run_trial(source, args.redtail, args.out / "trial", "cdc-c", "full",
@@ -196,8 +216,12 @@ def main() -> int:
     stage_ms["frozen_xmt4_and_restore"] = round((time.perf_counter() - started) * 1000, 3)
     if not transport["xmt4_native"] or not transport["byte_exact_restore"]:
         raise RuntimeError("fresh XMT4 transport did not restore byte for byte")
+    started = time.perf_counter()
     baseline = replay_receiver("baseline", source, args.out / "trial", args.out)
+    stage_ms["baseline_receiver_process"] = round((time.perf_counter() - started) * 1000, 3)
+    started = time.perf_counter()
     bounded = replay_receiver("bounded", source, args.out / "trial", args.out)
+    stage_ms["bounded_receiver_process"] = round((time.perf_counter() - started) * 1000, 3)
     name = "blobs/source-kv.npz"
     frozen_blob = args.out / "trial" / "restored" / name
     baseline_blob = args.out / "baseline-restored" / name
@@ -242,23 +266,45 @@ def main() -> int:
     suffix_ids = target_tok(suffix, add_special_tokens=False)["input_ids"]
     if not suffix_ids or len(suffix_ids) > 128:
         raise RuntimeError("question suffix must tokenize to 1..128 tokens")
-    started = time.perf_counter()
-    native_answer = generate_recall(target_model, target_tok, source_ids, suffix_ids,
-                                    None, args.recall_tokens, torch, args.device)
-    if same_model:
-        delivered_answer = generate_recall(target_model, target_tok, source_ids, suffix_ids,
-                                           restored_layers, args.recall_tokens, torch, args.device)
-        mode = "direct_same_model_kv"
+    mode = "direct_same_model_kv" if same_model else "verified_token_replay_target_recompute"
+    def native_call():
+        return generate_recall(target_model, target_tok, source_ids, suffix_ids,
+                               None, args.recall_tokens, torch, args.device)
+    def delivered_call():
+        # Different checkpoints use the target's own prefill, never source KV.
+        return generate_recall(target_model, target_tok,
+                               received_manifest["token_ids"], suffix_ids,
+                               restored_layers if same_model else None,
+                               args.recall_tokens, torch, args.device)
+    if args.latency_repeats > 1:
+        warmup_answer, stage_ms["target_full_generation_warmup"] = timed_generation(
+            native_call, torch, args.device)
     else:
-        # The target's own prefill is the safe, faithful cross-model fallback.
-        delivered_answer = generate_recall(target_model, target_tok,
-                                           received_manifest["token_ids"], suffix_ids,
-                                           None, args.recall_tokens, torch, args.device)
-        mode = "verified_token_replay_target_recompute"
-    no_context_answer = (generate_recall(target_model, target_tok, [], suffix_ids,
-                                         None, args.recall_tokens, torch, args.device)
-                         if scored else None)
-    stage_ms["target_recall_and_control"] = round((time.perf_counter() - started) * 1000, 3)
+        warmup_answer = None
+    answers = {"native": [], "delivered": []}
+    latency_samples = {"native": [], "delivered": []}
+    for repeat in range(args.latency_repeats):
+        order = ("native", "delivered") if repeat % 2 == 0 else ("delivered", "native")
+        for arm in order:
+            answer, ms = timed_generation(native_call if arm == "native" else delivered_call,
+                                          torch, args.device)
+            answers[arm].append(answer)
+            latency_samples[arm].append(ms)
+    if any(len(set(answers[arm])) != 1 for arm in answers):
+        raise RuntimeError("greedy output changed across paired latency repetitions")
+    native_answer = answers["native"][0]
+    delivered_answer = answers["delivered"][0]
+    if warmup_answer is not None and warmup_answer != native_answer:
+        raise RuntimeError("warm-up and measured native greedy outputs differ")
+    for arm in ("native", "delivered"):
+        stage_ms[f"target_{arm}_generation_median"] = round(statistics.median(latency_samples[arm]), 3)
+    if scored:
+        no_context_answer, stage_ms["target_no_context_generation"] = timed_generation(
+            lambda: generate_recall(target_model, target_tok, [], suffix_ids,
+                                    None, args.recall_tokens, torch, args.device),
+            torch, args.device)
+    else:
+        no_context_answer = None
     native_pass = expected.casefold() in native_answer.casefold() if scored else None
     delivered_pass = expected.casefold() in delivered_answer.casefold() if scored else None
     no_context_pass = expected.casefold() in no_context_answer.casefold() if scored else None
@@ -285,10 +331,13 @@ def main() -> int:
               "captured_tokens": n_prefix,
               "truncated_prompt_tokens": len(encoded["input_ids"]) - n_prefix,
               "generation_cap": args.recall_tokens,
-              "source_kv_sha256": manifest["kv_sha256"], "field_count": len(restored_layers) * 2,
+              "source_kv_sha256": manifest["kv_sha256"],
+              "source_kv_fields": len(restored_layers) * 2,
               "provenance": provenance,
               "transport": transport, "baseline_receiver": baseline, "bounded_receiver": bounded,
               "cuts": cuts, "stage_ms": stage_ms,
+              "latency_samples_ms": latency_samples,
+              "latency_scope": "paired warm target prefill+question+greedy decode; >1 repeats perform a full native warm-up; excludes model load and transport",
               "recall": {"question": question, "expected": expected if scored else None,
                          "native": native_answer,
                          "delivered": delivered_answer, "no_context": no_context_answer,
@@ -300,10 +349,12 @@ def main() -> int:
     brief = {"status": status, "mode": mode,
                       "transport_exact": transport["byte_exact_restore"],
                       "bounded_receiver_exact": bounded["byte_exact"],
-                      "field_count": result["field_count"],
+                      "source_kv_fields": result["source_kv_fields"],
                       "captured_tokens": n_prefix,
                       "truncated_prompt_tokens": result["truncated_prompt_tokens"],
                       "generation_cap": args.recall_tokens,
+                      "target_native_generation_median_ms": stage_ms["target_native_generation_median"],
+                      "target_delivered_generation_median_ms": stage_ms["target_delivered_generation_median"],
                       "native_recall": native_pass,
                       "delivered_recall": delivered_pass, "no_context_recall": no_context_pass,
                       "answer_parity": answer_parity,
