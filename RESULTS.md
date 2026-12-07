@@ -1,6 +1,6 @@
-# RESULTS — RTX MemoryLink v1–v6
+# RESULTS — RTX MemoryLink v1–v9
 
-**Experimental record:** 6 December 2026. **Host:** Apple Silicon MacBook Pro; approximate 8 GB memory budget; MPS; Qwen3-0.6B (source) → Qwen3-1.7B (target). **Evidence:** user-supplied local terminal output and JSON from the test runs. Numbers are *one-run observations*, except where v4 explicitly used five repetitions. This file is not a multi-seed or independent reproduction.
+**Experimental record:** 6–7 December 2026. **Host:** Apple Silicon MacBook Pro; approximate 8 GB memory budget; MPS; Qwen3-0.6B (source) → Qwen3-1.7B (target). **Evidence:** user-supplied local terminal output and JSON from the test runs. Numbers are *one-run observations*, except where v4 explicitly used five repetitions. V1–v6 include one-run observations except the noted v4 repeats. V7–v8 have one-round benchmark evidence; v9 has three rounds. This is not an independent reproduction.
 
 ## Executive conclusion
 
@@ -19,6 +19,35 @@
 | v4 warm benchmark | Injected forward only 82.04 ms vs full prefill 291.37 ms; 5/5 top-1 matches | Complete handoff 1,448.95 ms: 4.97× *slower* than prefill |
 | v5 native XMT4 | Original transport, XBL1, SPF3, RS4+2, two-shard omission, SHA-256 round-trip, real injection all executed | 4,895 ms transport/unpack/verify/translate; one-case mapper quality still unaccepted |
 | v6 live XMT4 | One invocation, both real models sequential; real KV transfer; injected target generation; improved over wrong-document KL | First token mismatch; full continuation mismatch; receiver 3,556.48 vs 2,941.71 ms native (+20.9%) |
+
+## Transport/storage freeze: v7–v9
+
+V9 established 54/54 byte-exact checks in the documented three-round, three-mode local benchmark. It did **not** establish cross-model memory fidelity. V6's later held-out audit found the translated cache failed factual recall even while the native target passed. The two research outcomes must be read independently.
+
+| Trial | Verified storage/transport result | Negative finding or boundary |
+|---|---|---|
+| v7 fixed SHA vs Poly8 | Original XMT4/XBL1 full-mode cold 828.1 ms with fixed SHA; 899.6 ms with Poly8, both exact | Poly8 did not improve deduplication and grew the control manifest from 23,637 to 71,126 B |
+| v8 Python GF(256) CDC | 99.71% payload reuse after an eight-byte insertion or deletion, exact restoration | Roughly 15-second end-to-end processing per 13.86 MB workload due to Python rolling scan |
+| v9 compiled GF(256) CDC | 54/54 exact; 99.71% reuse after one-bit and eight-byte shifts; 99.27% after multiple insertions | Localhost only; no model weights loaded; no universal cold-latency advantage over v7 fixed SHA established |
+
+### V6 held-out fidelity audit (after the earlier live injection)
+
+One document, eight teacher-forced positions and one factual-recall task were assessed in the local audit. Mean KL against native was **2.56696** for translated cache, **2.56575** for scrambled cache, and **4.91045** for wrong-document cache. Translated top-1 matched **1/8** positions, the same as scrambled. The native model passed its factual-recall task; translated cache passed **0/1**. The mapper was unaccepted, and this small audit is not a general quality estimate. It directly defeats any claim of validated cross-model semantic memory transfer.
+
+### V9 native XMT4 full-mode matrix
+
+Source: `docs/evidence/v9-full-comparison-metrics.sanitized.json`. Three rounds per workload, Apple Silicon Mac, actual previously captured Qwen KV files used as opaque bytes, no model weights loaded. Medians are local observations.
+
+| Workload | New payload bytes | Reused payload | Median end-to-end |
+|---|---:|---:|---:|
+| Cold | 13,865,517 | 0% | 919.2 ms |
+| Identical repeat | 0 | 100% | 78.9 ms |
+| One-bit flip | 40,410 | 99.71% | 290.1 ms |
+| Eight-byte insertion | 40,418 | 99.71% | 287.5 ms |
+| Eight-byte deletion | 40,402 | 99.71% | 286.8 ms |
+| Multiple insertions | 101,869 | 99.27% | 300.1 ms |
+
+The full-mode cold compiled scan median was **39.1 ms** and XMT4 send-process median **518.5 ms**. Identical repeat was a **local cache hit that skipped XMT4**; it was not a remote zero-byte network transfer. Full mode used XBL1 + HUNTSPF3 + RS4+2 with data shards 2 and 3 omitted. All 54/54 checks across full, plain and RS42 modes passed. The v9 source includes SHA-256 plus exact byte comparisons and no canonizer or lossy conversion. See [benchmark methodology](docs/BENCHMARKS.md) for timing boundaries, provenance and sanitized trial JSON.
 
 ## v1 — manifest-first synthetic zero-transfer demonstration
 
