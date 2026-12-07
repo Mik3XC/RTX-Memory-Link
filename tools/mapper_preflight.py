@@ -10,6 +10,7 @@ from __future__ import annotations
 import argparse
 import hashlib
 import json
+import re
 from pathlib import Path
 
 SUFFIXES = {".md", ".py", ".txt"}
@@ -25,6 +26,19 @@ def files(root: Path, suffixes: set[str]) -> list[Path]:
 
 def digest(path: Path) -> str:
     return hashlib.sha256(path.read_bytes()).hexdigest()
+
+
+def word_shingles(text: str, width: int = 10) -> set[tuple[str, ...]]:
+    words = re.findall(r"\w+", text.casefold())
+    return {tuple(words[i:i + width]) for i in range(max(0, len(words) - width + 1))}
+
+
+def substantial_overlap(a: set[tuple[str, ...]], b: set[tuple[str, ...]]) -> bool:
+    """Conservative screen; manual source-family review remains necessary."""
+    if not a or not b:
+        return False
+    shared = len(a & b)
+    return shared >= 20 and shared / min(len(a), len(b)) >= 0.15
 
 
 def tokenizers(source: str, target: str, offline: bool):
@@ -91,9 +105,14 @@ def acceptance(args, src, tgt) -> int:
     if not calibration or not evaluation:
         raise ValueError("both calibration and evaluation corpora need text files")
     calibration_hashes = {digest(p) for p in calibration}
+    calibration_shingles = [word_shingles(p.read_text(encoding="utf-8"))
+                            for p in calibration]
     seen: set[str] = set()
+    seen_shingles: list[set[tuple[str, ...]]] = []
     eligible = 0
-    overlap = duplicate = token_mismatch = 0
+    too_short_text = 0
+    too_short_tokens = 0
+    overlap = duplicate = near_overlap = token_mismatch = 0
     for path in evaluation:
         h = digest(path)
         if h in calibration_hashes:
@@ -104,22 +123,38 @@ def acceptance(args, src, tgt) -> int:
             continue
         seen.add(h)
         text = path.read_text(encoding="utf-8")
+        # Upstream gather_corpus() ignores documents shorter than 2,000 chars.
+        if len(text) < 2000:
+            too_short_text += 1
+            continue
+        current_shingles = word_shingles(text)
+        if any(substantial_overlap(current_shingles, other)
+               for other in calibration_shingles + seen_shingles):
+            near_overlap += 1
+            continue
         source_ids = src(text, add_special_tokens=False)["input_ids"]
         target_ids = tgt(text, add_special_tokens=False)["input_ids"]
         if source_ids != target_ids:
             token_mismatch += 1
             continue
-        if len(source_ids) >= args.seq_len:
-            eligible += 1
-    positions = eligible * len(cuts)
+        if len(source_ids) < args.seq_len:
+            too_short_tokens += 1
+            continue
+        seen_shingles.append(current_shingles)
+        eligible += 1
+    # The proposed acceptance command scores at most min_docs sequences.
+    positions = min(eligible, args.min_docs) * len(cuts)
     ok = (eligible >= args.min_docs and positions >= args.min_positions
-          and overlap == duplicate == token_mismatch == 0)
+          and overlap == duplicate == near_overlap == token_mismatch == 0)
     print(f"{'PASS' if ok else 'FAIL'} acceptance corpus preflight: "
           f"calibration_files={len(calibration)} eval_files={len(evaluation)} "
           f"eligible_independent_docs={eligible}/{args.min_docs} "
           f"possible_positions={positions}/{args.min_positions} "
-          f"overlap={overlap} duplicates={duplicate} token_mismatch={token_mismatch}")
-    print("This checks inputs only; upstream evaluation and factual-recall controls remain required.")
+          f"too_short_text={too_short_text} too_short_tokens={too_short_tokens} "
+          f"overlap={overlap} duplicates={duplicate} near_overlap={near_overlap} "
+          f"token_mismatch={token_mismatch}")
+    print("The 10-word-shingle screen flags shared text; review document origins and passages manually. "
+          "Upstream evaluation and factual-recall controls remain required.")
     return 0 if ok else 1
 
 

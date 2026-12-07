@@ -1,16 +1,18 @@
 # Mapper experiment: next acceptance run
 
+The preregistered [full lab design](FULL-LAB-DESIGN.md) defines the target-native oracle, dataset split, candidate-selection lock, statistical gates and stop rules. This shorter document gives the operational starting commands.
+
 This is the working plan for the `mapper-research` branch. The frozen transport implementation and the original Redtail XMT4 source are outside this experiment. The current mapper is unaccepted: it used 512 training and 256 validation tokens, selected one source layer per target layer, and failed native-passed factual recall in two one-document audits.
 
 ## Input gates already run
 
 - `tools/mapper_preflight.py recall` checked the four existing authored tasks with the same source-tokenizer setting as live capture: no special tokens, first 124 prompt tokens plus four generated tokens. All **4/4** expected facts are inside the captured prefix; source and target token IDs agreed on each document.
-- `tools/mapper_preflight.py acceptance` rejected the current held-out set: only **4** eligible, distinct documents and **16** possible positions with four cuts, versus a proposed **96 documents / 384 positions**. It found no file-hash overlap or token-ID mismatch. These four authored tasks are useful smoke tests, not an independent acceptance corpus.
+- The first `tools/mapper_preflight.py acceptance` check rejected the current held-out set: four distinct documents and 16 possible positions versus 96 documents / 384 positions. Review of upstream `gather_corpus()` found a further gate: it ignores text shorter than 2,000 characters. The preflight now mirrors that rule, so **0/4** current authored documents qualify for upstream acceptance. They remain useful smoke tests, not an independent acceptance corpus.
 - The installed AitherKVCache transfer module's own self-test passed. Its acceptance code loads both checkpoints together, so the full run was not started on this 8 GB Mac after the sequential audit showed memory and swap pressure.
 
 ## Candidate preparation
 
-Provide two separate collections: a diverse calibration corpus and an independent acceptance corpus. Each acceptance document must supply at least 160 source tokens, and at least 96 distinct documents must survive exact-file hash, source/target token-ID and length checks. Keep the text and captured tensors in private storage. Do not choose mapper hyperparameters using the acceptance documents; maintain a separate validation split inside calibration.
+Provide two separate collections: a diverse calibration corpus and an independent acceptance corpus. Each acceptance document must contain at least 2,000 characters and supply at least 160 source tokens; at least 96 distinct documents must survive exact-file hash, source/target token-ID and length checks. Keep the text and captured tensors in private storage. Do not choose mapper hyperparameters using the acceptance documents; maintain a separate validation split inside calibration. The upstream capture command chooses 64/24 **sequences**, not necessarily 64/24 distinct documents; inspect its document counts after capture.
 
 On adequately provisioned hardware, capture more aligned training and validation rows than the current 512/256-token fit. Start with upstream sequential capture and full top-k fitting, then inspect K and V validation R² separately. Example candidate commands, after setting private paths and checking the installed CLI options:
 

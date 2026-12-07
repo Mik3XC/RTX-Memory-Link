@@ -109,6 +109,6 @@ The v9 benchmark has `fixed` and `gear-c` comparators. `gear-c` is FastCDC-style
 
 A subsequent one-document live Qwen-to-Qwen audit again passed XMT4 BLOB restoration, two-shard recovery and target-cache injection, but the translated cache failed a factual-recall probe that the native target passed. The fact was inside the captured 124-token prefix. [The mapper baseline](docs/MAPPER-BASELINE.md) records the negative quality result and the next acceptance gate. The mapper remains research-only.
 
-The [`mapper-research` branch](https://github.com/Mik3XC/RTX-Memory-Link/tree/mapper-research) contains a [mapper input preflight](tools/mapper_preflight.py) and [next experiment protocol](docs/MAPPER-EXPERIMENT.md). It does not change the frozen transport code.
+The [`mapper-research` branch](https://github.com/Mik3XC/RTX-Memory-Link/tree/mapper-research) contains a [mapper input preflight](tools/mapper_preflight.py), [operational commands](docs/MAPPER-EXPERIMENT.md) and the [full lab design](docs/FULL-LAB-DESIGN.md). It does not change the frozen transport code.
 
 Read [architecture](docs/ARCHITECTURE.md), [benchmark methodology](docs/BENCHMARKS.md), [limitations](docs/LIMITATIONS.md), and the [changelog](CHANGELOG.md) before extending the experiment. The v6 program in `rtx_memorylink_v6.py` remains historical research code; it is not part of the v9 transport freeze.
