@@ -52,6 +52,19 @@ Require SHA-256 and full byte equality of sent/restored files, exact CPU-to-GPU 
 
 The oracle must save private per-field digests, positions, logits and XMT4 receipt. Publish only a sanitized aggregate. It does not require loading the 0.6B model or running full Aitherium acceptance on this Mac.
 
+Run the bounded Stage A probe from this checkout with the original private lab available locally. Set `PRIVATE` to that lab's directory and choose a **new** private output path for each run:
+
+```sh
+PRIVATE=/path/to/private/RTX-Memory-Link
+HF_HUB_OFFLINE=1 TRANSFORMERS_OFFLINE=1 "$PRIVATE/.venv/bin/python" tools/native_kv_oracle.py \
+  --prompt "$PRIVATE/fixtures/heldout/02_rail.txt" \
+  --tasks "$PRIVATE/fixtures/heldout/tasks.json" \
+  --redtail "$PRIVATE/Redtail/redtail.py" \
+  --out "$PRIVATE/rtx-v6/native-oracle-rail-run1"
+```
+
+The runner loads only the target model, captures 128 tokens, performs ten in-memory repeats per cut, sends one target-native NPZ through frozen v9 XMT4 with two omitted shards, checks restored and installed fields, and probes greedy recall. It exits nonzero on a failed gate and refuses to overwrite an output directory. Its private output contains raw KV and question/answer text; do not commit it. A passing single-document oracle clears the cache-install diagnostic only; it is not mapper acceptance.
+
 ## 5. Stage B — calibration and candidate selection
 
 Run upstream sequential capture on a machine with proven headroom. Fit top-1, top-4 and top-8 packs from the **same** captured rows. Preserve all three packs and their K/V validation R², layer choices, ridge settings, weight size and fit time. A top-k increase is a hypothesis about expressiveness, not a guaranteed improvement. If K and V behave differently, test diagnostic K-only/V-only substitutions on the separate development set using native target tensors as an oracle; these hybrid caches are analysis controls, not deployable configurations.
